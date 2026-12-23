@@ -1,7 +1,8 @@
 //! Phase 0 independent analytical & discrete-identity oracles for Astrape.
 
 use aequitas::systems::si::quantities::{
-    ElectricFieldStrength, ElectricalConductivity, Length, Time,
+    ElectricFieldStrength, ElectricalConductivity, Length, MagneticFluxDensity,
+    MagneticFluxDensityRate, Time,
 };
 use astrape::{AstrapeError, YeeMaxwell};
 use horae::integration::partitioned::PartitionedSystem;
@@ -98,7 +99,7 @@ fn partitioned_leapfrog_is_time_reversible_and_bounds_energy() {
     let ez_idx = (3 * ez_shape[1] + 3) * ez_shape[2] + 3;
     fields.e[2][ez_idx] = 1.0;
 
-    let initial_energy = op.field_energy(&fields);
+    let initial_energy = op.field_energy(&fields).into_base();
     let dt = Time::from_base(0.5 * op.cfl_limit().into_base());
     let neg_dt = Time::from_base(-dt.into_base());
     let half_dt = Time::from_base(0.5 * dt.into_base());
@@ -116,7 +117,7 @@ fn partitioned_leapfrog_is_time_reversible_and_bounds_energy() {
 
     let mut combined = e_state.clone();
     combined.b = b_state.b.clone();
-    let energy_after = op.field_energy(&combined);
+    let energy_after = op.field_energy(&combined).into_base();
     let rel_drift = (energy_after - initial_energy).abs() / initial_energy;
     assert!(rel_drift < 0.05, "unexpected energy drift: {rel_drift}");
 
@@ -142,12 +143,12 @@ fn conductive_decay_and_peak_vs_rms_power_deposition() {
 
     // Crank-Nicolson conductive decay agrees with exact exp(-sigma * t / eps) for small a.
     let dt = Time::from_base(1e-13);
-    let mut e = vec![10.0_f64; 4];
+    let mut e = vec![ElectricFieldStrength::from_base(10.0_f64); 4];
     for _ in 0..10 {
         op.advance_uniform_ohmic(&mut e, dt).unwrap();
     }
     let exact = 10.0 * (-sigma.into_base() * 1e-12 / vac.permittivity().into_base()).exp();
-    assert!((e[0] - exact).abs() / exact < 1e-3);
+    assert!((e[0].into_base() - exact).abs() / exact < 1e-3);
 
     // Peak amplitude power deposition must be exactly half of RMS at equal numeric amplitude.
     let amp = ElectricFieldStrength::from_base(12.0);
@@ -232,7 +233,7 @@ fn pec_cavity_tm110_oscillation_matches_discrete_dispersion() {
         }
     }
 
-    let c = op.wave_speed();
+    let c = op.wave_speed().into_base();
     let dt_val = 0.4 * op.cfl_limit().into_base();
     let dt = Time::from_base(dt_val);
     let half_dt = Time::from_base(0.5 * dt_val);
@@ -257,4 +258,60 @@ fn pec_cavity_tm110_oscillation_matches_discrete_dispersion() {
         max_err < 1e-12,
         "TM110 mode deviated from discrete dispersion: max_err={max_err}"
     );
+}
+
+#[test]
+fn typed_field_accessors_and_curl_e_match_raw_kernels() {
+    let op = vacuum_box([4, 4, 4], [1e-2, 1e-2, 1e-2]);
+    let mut fields = op.zero_fields();
+    fields.set_e_at(2, 5, ElectricFieldStrength::from_base(3.5));
+    fields.set_b_at(0, 2, MagneticFluxDensity::from_base(-1.25));
+    assert_eq!(fields.e_at(2, 5).into_base(), 3.5);
+    assert_eq!(fields.b_at(0, 2).into_base(), -1.25);
+
+    let es = op.curl().edge_shapes();
+    let fs = op.curl().face_shapes();
+    let e_typed: [Vec<ElectricFieldStrength<f64>>; 3] = [
+        fields.e[0]
+            .iter()
+            .copied()
+            .map(ElectricFieldStrength::from_base)
+            .collect(),
+        fields.e[1]
+            .iter()
+            .copied()
+            .map(ElectricFieldStrength::from_base)
+            .collect(),
+        fields.e[2]
+            .iter()
+            .copied()
+            .map(ElectricFieldStrength::from_base)
+            .collect(),
+    ];
+    let mut out_typed: [Vec<MagneticFluxDensityRate<f64>>; 3] = [
+        vec![MagneticFluxDensityRate::from_base(0.0); fs[0][0] * fs[0][1] * fs[0][2]],
+        vec![MagneticFluxDensityRate::from_base(0.0); fs[1][0] * fs[1][1] * fs[1][2]],
+        vec![MagneticFluxDensityRate::from_base(0.0); fs[2][0] * fs[2][1] * fs[2][2]],
+    ];
+    let [o0, o1, o2] = &mut out_typed;
+    op.curl_e_typed(
+        [&e_typed[0], &e_typed[1], &e_typed[2]],
+        [&mut o0[..], &mut o1[..], &mut o2[..]],
+    )
+    .unwrap();
+
+    let mut out_raw = op.zero_fields().b;
+    let [r0, r1, r2] = &mut out_raw;
+    op.curl_e(
+        [&fields.e[0], &fields.e[1], &fields.e[2]],
+        [&mut r0[..], &mut r1[..], &mut r2[..]],
+    )
+    .unwrap();
+    for axis in 0..3 {
+        assert_eq!(out_typed[axis].len(), out_raw[axis].len());
+        for (t, &r) in out_typed[axis].iter().zip(out_raw[axis].iter()) {
+            assert_eq!(t.into_base(), r);
+        }
+    }
+    assert_eq!(e_typed[0].len(), es[0][0] * es[0][1] * es[0][2]);
 }
