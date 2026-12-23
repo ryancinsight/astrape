@@ -8,7 +8,8 @@
 #![deny(missing_docs)]
 
 use aequitas::systems::si::quantities::{
-    ElectricFieldStrength, Length, Time, VolumetricPowerDensity,
+    ElectricFieldStrength, Energy, Length, MagneticFluxDensity, MagneticFluxDensityRate, Time,
+    Velocity, VolumetricPowerDensity,
 };
 use eunomia::RealField;
 use horae::integration::partitioned::{PartitionedSystem, ReversiblePartitionedSystem};
@@ -66,6 +67,32 @@ impl<T: RealField> YeeFields<T> {
                 vec![T::ZERO; len(fs[2]).max(len(es[2]))],
             ],
         }
+    }
+
+    /// Read a typed electric-field edge sample.
+    #[inline]
+    #[must_use]
+    pub fn e_at(&self, axis: usize, index: usize) -> ElectricFieldStrength<T> {
+        ElectricFieldStrength::from_base(self.e[axis][index])
+    }
+
+    /// Write a typed electric-field edge sample.
+    #[inline]
+    pub fn set_e_at(&mut self, axis: usize, index: usize, value: ElectricFieldStrength<T>) {
+        self.e[axis][index] = value.into_base();
+    }
+
+    /// Read a typed magnetic-flux-density face sample.
+    #[inline]
+    #[must_use]
+    pub fn b_at(&self, axis: usize, index: usize) -> MagneticFluxDensity<T> {
+        MagneticFluxDensity::from_base(self.b[axis][index])
+    }
+
+    /// Write a typed magnetic-flux-density face sample.
+    #[inline]
+    pub fn set_b_at(&mut self, axis: usize, index: usize, value: MagneticFluxDensity<T>) {
+        self.b[axis][index] = value.into_base();
     }
 }
 
@@ -137,16 +164,16 @@ impl<T: RealField> YeeMaxwell<T> {
 
     /// Phase speed `c = 1 / sqrt(ε μ)` in the configured medium.
     #[must_use]
-    pub fn wave_speed(&self) -> T {
+    pub fn wave_speed(&self) -> Velocity<T> {
         let eps = self.medium.permittivity().into_base();
         let mu = self.medium.permeability().into_base();
-        T::ONE / (eps * mu).sqrt()
+        Velocity::from_base(T::ONE / (eps * mu).sqrt())
     }
 
     /// Maximum stable 3D Yee leapfrog timestep `1 / (c * sqrt(sum(1/dx_i^2)))`.
     #[must_use]
     pub fn cfl_limit(&self) -> Time<T> {
-        let c = self.wave_speed();
+        let c = self.wave_speed().into_base();
         let inv_sq = self.spacing.iter().fold(T::ZERO, |acc, s| {
             let inv = T::ONE / s.into_base();
             acc + inv * inv
@@ -195,20 +222,56 @@ impl<T: RealField> YeeMaxwell<T> {
             .map_err(|_| AstrapeError::ShapeMismatch)
     }
 
+    /// Compute forward projected curl `C P E` with typed SI field buffers.
+    ///
+    /// # Errors
+    /// Returns [`AstrapeError::ShapeMismatch`] if buffer lengths do not match.
+    pub fn curl_e_typed(
+        &self,
+        e: [&[ElectricFieldStrength<T>]; 3],
+        out: [&mut [MagneticFluxDensityRate<T>]; 3],
+    ) -> Result<(), AstrapeError> {
+        let e_raw: [Vec<T>; 3] = [
+            e[0].iter().map(|v| v.into_base()).collect(),
+            e[1].iter().map(|v| v.into_base()).collect(),
+            e[2].iter().map(|v| v.into_base()).collect(),
+        ];
+        let mut out_raw: [Vec<T>; 3] = [
+            vec![T::ZERO; out[0].len()],
+            vec![T::ZERO; out[1].len()],
+            vec![T::ZERO; out[2].len()],
+        ];
+        let [o0, o1, o2] = &mut out_raw;
+        self.curl_e(
+            [&e_raw[0], &e_raw[1], &e_raw[2]],
+            [&mut o0[..], &mut o1[..], &mut o2[..]],
+        )?;
+        for (dst, src) in out.into_iter().zip(out_raw.iter()) {
+            for (d, &s) in dst.iter_mut().zip(src.iter()) {
+                *d = MagneticFluxDensityRate::from_base(s);
+            }
+        }
+        Ok(())
+    }
+
     /// Exact Ohmic decay step with centered Crank–Nicolson conduction for
-    /// a single uniform field sample `E^{n+1} = ((1 - a)/(1 + a)) E^n`
+    /// uniform electric-field samples `E^{n+1} = ((1 - a)/(1 + a)) E^n`
     /// where `a = σ dt / (2 ε)`.
     ///
     /// # Errors
     /// Returns [`AstrapeError::InvalidTimestep`] if `dt` fails validation.
-    pub fn advance_uniform_ohmic(&self, e: &mut [T], dt: Time<T>) -> Result<(), AstrapeError> {
+    pub fn advance_uniform_ohmic(
+        &self,
+        e: &mut [ElectricFieldStrength<T>],
+        dt: Time<T>,
+    ) -> Result<(), AstrapeError> {
         self.validate_dt(dt)?;
         let sigma = self.medium.conductivity().into_base();
         let eps = self.medium.permittivity().into_base();
         let a = sigma * dt.into_base() / (T::from_f64(2.0) * eps);
         let factor = (T::ONE - a) / (T::ONE + a);
         for v in e {
-            *v *= factor;
+            *v = ElectricFieldStrength::from_base(v.into_base() * factor);
         }
         Ok(())
     }
@@ -235,7 +298,7 @@ impl<T: RealField> YeeMaxwell<T> {
 
     /// Total discrete electromagnetic field energy `0.5 * (ε ||E||^2 + μ^-1 ||B||^2) * dV`.
     #[must_use]
-    pub fn field_energy(&self, fields: &YeeFields<T>) -> T {
+    pub fn field_energy(&self, fields: &YeeFields<T>) -> Energy<T> {
         let eps = self.medium.permittivity().into_base();
         let inv_mu = T::ONE / self.medium.permeability().into_base();
         let dv =
@@ -250,7 +313,7 @@ impl<T: RealField> YeeMaxwell<T> {
             .iter()
             .flat_map(|c| c.iter())
             .fold(T::ZERO, |acc, &v| acc + v * v);
-        T::from_f64(0.5) * dv * (eps * e_sq + inv_mu * b_sq)
+        Energy::from_base(T::from_f64(0.5) * dv * (eps * e_sq + inv_mu * b_sq))
     }
 }
 
