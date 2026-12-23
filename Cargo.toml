@@ -1,0 +1,23 @@
+[workspace]
+members = ["crates/astrape-core"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+aequitas = { version = "0.14.0", default-features = false }
+eunomia = { version = "0.13.13", default-features = false }
+horae-time = { version = "0.10.0", default-features = false }
+leto-ops = { version = "0.57.0", default-features = false }
+proteus-mat = { version = "0.8.0", default-features = false }
+
+[patch.crates-io]
+# Temporary until ryancinsight/proteus#154 merges and releases.
+proteus-mat = { path = "/tmp/atlas-exec/proteus-154-astrape" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

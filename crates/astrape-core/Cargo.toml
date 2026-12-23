@@ -1,0 +1,21 @@
+[package]
+name = "astrape-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Electromagnetic field-balance kernel for Atlas (Phase 0 vertical slice)"
+
+[lib]
+name = "astrape"
+path = "src/lib.rs"
+
+[dependencies]
+aequitas.workspace = true
+eunomia.workspace = true
+horae-time.workspace = true
+leto-ops.workspace = true
+proteus-mat.workspace = true
+
+[lints]
+workspace = true
