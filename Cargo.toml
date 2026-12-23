@@ -17,8 +17,8 @@ leto-ops = { version = "0.57.0", default-features = false }
 proteus-mat = { version = "0.8.0", default-features = false }
 
 [patch.crates-io]
-# Temporary until ryancinsight/proteus#154 merges and publishes via Crates.io Release workflow.
-proteus-mat = { git = "https://github.com/ryancinsight/proteus", rev = "54472f7" }
+# Temporary until proteus-mat publishes a release containing PR #154 (ecf4e12).
+proteus-mat = { git = "https://github.com/ryancinsight/proteus", rev = "ecf4e12e2f78476008984e51a1c297064830f204" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
