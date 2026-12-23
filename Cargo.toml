@@ -7,6 +7,7 @@ version = "0.1.0-alpha.1"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/ryancinsight/astrape"
 
 [workspace.dependencies]
 aequitas = { version = "0.14.0", default-features = false }
@@ -16,8 +17,8 @@ leto-ops = { version = "0.57.0", default-features = false }
 proteus-mat = { version = "0.8.0", default-features = false }
 
 [patch.crates-io]
-# Temporary until ryancinsight/proteus#154 merges and releases.
-proteus-mat = { path = "/tmp/atlas-exec/proteus-154-astrape" }
+# Temporary until ryancinsight/proteus#154 merges and publishes via Crates.io Release workflow.
+proteus-mat = { git = "https://github.com/ryancinsight/proteus", rev = "54472f7" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

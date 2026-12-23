@@ -1,0 +1,51 @@
+name: Crates.io Release
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 7 * * *"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Workspace package to validate without publishing
+        required: true
+        type: string
+      version:
+        description: Exact Cargo package version
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-release-${{ github.event.release.tag_name || inputs.package || github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    uses: ryancinsight/atlas/.github/workflows/crates-publish.yml@ad3d67694dd128a000de57cb0c970789b4947e83
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      rust-toolchain: "1.97.0"
+      tag-prefix: ""
+      dispatch-package: ${{ inputs.package }}
+      dispatch-version: ${{ inputs.version }}
+
+  # Version-change publishing (ADR 0068): a merged version bump or the daily
+  # schedule publishes every pending version and tags it via OIDC trusted publishing.
+  publish-pending:
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    uses: ryancinsight/atlas/.github/workflows/crates-publish-pending.yml@50802ef4c975bdb1e668b94a700d8310f0348e9c
+    permissions:
+      contents: write
+      id-token: write
+    with:
+      rust-toolchain: "1.97.0"
+      tag-prefix: ""

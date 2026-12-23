@@ -395,6 +395,7 @@ dependencies = [
 [[package]]
 name = "proteus-mat"
 version = "0.8.0"
+source = "git+https://github.com/ryancinsight/proteus?rev=54472f7#54472f74aeb40d55e69e706dd93d7f3ae5f99086"
 dependencies = [
  "aequitas",
  "eunomia",
