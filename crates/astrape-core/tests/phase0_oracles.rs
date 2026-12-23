@@ -156,3 +156,105 @@ fn conductive_decay_and_peak_vs_rms_power_deposition() {
     assert_eq!(p_rms, 0.5 * 144.0);
     assert_eq!(p_peak, 0.5 * p_rms);
 }
+
+#[test]
+fn f32_adjoint_and_cfl_parity() {
+    let op = YeeMaxwell::new(
+        [4, 4, 4],
+        [1e-2_f32, 1.2e-2_f32, 0.9e-2_f32].map(Length::from_base),
+        OhmicMedium::<f32>::vacuum(),
+    )
+    .unwrap();
+    let limit = op.cfl_limit().into_base();
+    assert!(op.validate_dt(Time::from_base(0.5 * limit)).is_ok());
+    assert_eq!(
+        op.validate_dt(Time::from_base(1.05 * limit)),
+        Err(AstrapeError::InvalidTimestep)
+    );
+
+    let mut f = op.zero_fields();
+    let mut curl_e = op.zero_fields().b;
+    let mut ct_b = op.zero_fields().e;
+    for axis in 0..3 {
+        for (i, v) in f.e[axis].iter_mut().enumerate() {
+            *v = ((i * 11 + axis * 7) as f32 * 0.21).sin();
+        }
+        for (i, v) in f.b[axis].iter_mut().enumerate() {
+            *v = ((i * 13 + axis * 5) as f32 * 0.17).cos();
+        }
+    }
+    let [c0, c1, c2] = &mut curl_e;
+    op.curl_e(
+        [&f.e[0], &f.e[1], &f.e[2]],
+        [&mut c0[..], &mut c1[..], &mut c2[..]],
+    )
+    .unwrap();
+    let [t0, t1, t2] = &mut ct_b;
+    op.curl_transpose_b(
+        [&f.b[0], &f.b[1], &f.b[2]],
+        [&mut t0[..], &mut t1[..], &mut t2[..]],
+    )
+    .unwrap();
+
+    let dot32 = |a: &[Vec<f32>; 3], b: &[Vec<f32>; 3]| -> f32 {
+        a.iter()
+            .zip(b.iter())
+            .flat_map(|(x, y)| x.iter().zip(y.iter()))
+            .map(|(u, v)| u * v)
+            .sum()
+    };
+    let lhs = dot32(&curl_e, &f.b);
+    let rhs = dot32(&f.e, &ct_b);
+    let scale = lhs.abs().max(rhs.abs()).max(1.0);
+    assert!(
+        (lhs - rhs).abs() < 1e-4 * scale,
+        "f32 adjoint: {lhs} vs {rhs}"
+    );
+}
+
+#[test]
+fn pec_cavity_tm110_oscillation_matches_discrete_dispersion() {
+    let n = 12usize;
+    let dx = 0.01_f64;
+    let mut op = vacuum_box([n, n, 2], [dx, dx, dx]);
+    let mut e_state = op.zero_fields();
+    let mut b_state = op.zero_fields();
+
+    let ez_shape = op.curl().edge_shapes()[2];
+    let pi = core::f64::consts::PI;
+    for i in 1..n {
+        for j in 1..n {
+            for k in 0..2 {
+                let idx = (i * ez_shape[1] + j) * ez_shape[2] + k;
+                e_state.e[2][idx] =
+                    (pi * i as f64 / n as f64).sin() * (pi * j as f64 / n as f64).sin();
+            }
+        }
+    }
+
+    let c = op.wave_speed();
+    let dt_val = 0.4 * op.cfl_limit().into_base();
+    let dt = Time::from_base(dt_val);
+    let half_dt = Time::from_base(0.5 * dt_val);
+
+    // Exact Yee discrete angular frequency for TM110 mode:
+    // sin(omega * dt / 2) = c * dt * sqrt( (sin(pi/(2n))/dx)^2 + (sin(pi/(2n))/dx)^2 ).
+    let s = (pi / (2.0 * n as f64)).sin() / dx;
+    let omega_d = (2.0 / dt_val) * (c * dt_val * (s * s + s * s).sqrt()).asin();
+
+    let probe = ((n / 2) * ez_shape[1] + (n / 2)) * ez_shape[2];
+    let e0 = e_state.e[2][probe];
+    let steps = 50usize;
+    let mut max_err = 0.0_f64;
+    for step in 1..=steps {
+        op.kick(&e_state, &mut b_state, half_dt).unwrap();
+        op.drift(&mut e_state, &b_state, dt).unwrap();
+        op.kick(&e_state, &mut b_state, half_dt).unwrap();
+        let expected = e0 * (omega_d * (step as f64) * dt_val).cos();
+        max_err = max_err.max((e_state.e[2][probe] - expected).abs());
+    }
+    assert!(
+        max_err < 1e-12,
+        "TM110 mode deviated from discrete dispersion: max_err={max_err}"
+    );
+}
